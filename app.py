@@ -1,92 +1,44 @@
 import streamlit as st
-import torch
-import torch.nn as nn
-from torchvision import models, transforms
 from PIL import Image
-import io
 
-# Define the model architecture
-class CataractModel(nn.Module):
-    def _init_(self):
-        super(CataractModel, self)._init_()
-        self.resnet = models.resnet18(pretrained=False)
-        num_ftrs = self.resnet.fc.in_features
-        self.resnet.fc = nn.Linear(num_ftrs, 2)
-    
-    def forward(self, x):
-        return self.resnet(x)
+from src.config import load_config
+from src.models import load_model
+from src.predict import predict_image
 
-def load_model(model_path):
-    model = CataractModel()
-    model.load_state_dict(torch.load(model_path, map_location=torch.device('cpu')))
-    model.eval()
-    return model
+st.set_page_config(page_title="Cataract Detection", page_icon="👁️")
+cfg = load_config()
 
-# Path to the saved model
-model_path = 'cataract_model.pth'
-model = load_model(model_path)
 
-# Define the same transformations used for validation
-transform = transforms.Compose([
-    transforms.Resize((224, 224)),
-    transforms.ToTensor(),
-    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-])
+@st.cache_resource
+def get_model():
+    return load_model(cfg["paths"]["checkpoint"], device="cpu")
 
-def predict(image):
-    image = transform(image).unsqueeze(0)  # Add batch dimension
 
-    with torch.no_grad():
-        outputs = model(image)
-        probs = torch.softmax(outputs, dim=1)
-        cataract_prob = probs[0][1].item()
-        future_cataract_prob = probs[0][0].item()
+st.title("Cataract Detection")
+st.caption("Prototype for demonstration only. This is not a medical diagnosis.")
 
-    # Return complementary percentage for severity
-    return (1 - cataract_prob) * 100, future_cataract_prob * 100
+try:
+    model = get_model()
+except FileNotFoundError as error:
+    st.error(str(error))
+    st.stop()
 
-# Streamlit frontend
-st.set_page_config(page_title="Cataract Detection", page_icon=":eye:")
-st.title("Cataract Detection and Future Risk Prediction")
+uploaded = st.file_uploader("Upload an eye image", type=["jpg", "jpeg", "png"])
 
-st.write("Upload an image to check for cataract severity and the likelihood of developing cataracts in the future.")
-
-uploaded_file = st.file_uploader("Choose an image...", type=["jpg", "png"])
-
-if uploaded_file is not None:
-    image = Image.open(uploaded_file).convert('RGB')
-    st.image(image, caption='Uploaded Image', use_column_width=True)
-
-    cataract_percentage, future_cataract_percentage = predict(image)
-
-    st.write(f"Cataract Severity: {cataract_percentage:.2f}%")
-    
-    if future_cataract_percentage < 50:
-        st.write("Likelihood of Developing Cataracts in the Future: Yes")
-    elif future_cataract_percentage == 0.00:
-        st.write("You don't have cataract currently")
-    else:
-        st.write("The uploaded image already has cataract. Danger!!!!")
+if uploaded is None:
+    st.info("Upload a jpg or png image to get a prediction.")
 else:
-    st.write("Upload an image to see predictions.")
+    image = Image.open(uploaded).convert("RGB")
+    st.image(image, caption="Uploaded image")
 
-# Custom CSS to style the Streamlit app
-st.markdown(
-    """
-    <style>
-    .reportview-container {
-        background-color: #003366;  /* Dark blue background */
-    }
-    .reportview-container .markdown-text-container {
-        color: #FFFFFF;  /* White text color */
-    }
-    .streamlit-expanderHeader {
-        color: #FFFFFF;  /* White text color for expander headers */
-    }
-    .css-1g7b2u4 {
-        color: #FFFFFF;  /* White text color for widgets */
-    }
-    </style>
-    """,
-    unsafe_allow_html=True
-)
+    probs = predict_image(image, model, cfg["model"]["image_size"])
+    label = max(probs, key=probs.get)
+    cataract_pct = probs["cataract"] * 100
+
+    if label == "cataract":
+        st.error(f"Cataract detected (model confidence {probs['cataract'] * 100:.1f}%)")
+    else:
+        st.success(f"No cataract detected (model confidence {probs['normal'] * 100:.1f}%)")
+
+    st.write(f"Cataract probability: **{cataract_pct:.2f}%**")
+    st.progress(min(max(probs["cataract"], 0.0), 1.0), text="Cataract probability")

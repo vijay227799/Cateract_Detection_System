@@ -1,0 +1,17 @@
+# All paths are relative to the project root.
+paths:
+  data_dir: data/processed_images
+  checkpoint: checkpoints/cataract_model.pth
+
+model:
+  image_size: 224
+  # Start from ImageNet weights (downloaded once, needs internet the first time).
+  pretrained: true
+
+training:
+  epochs: 10
+  batch_size: 32
+  learning_rate: 0.001
+  val_split: 0.2      # fraction of train/ held out for validation
+  seed: 42
+  num_workers: 0      # keep 0 on Windows
